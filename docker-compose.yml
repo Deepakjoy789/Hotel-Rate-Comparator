@@ -1,0 +1,86 @@
+services:
+  temporal:
+    image: temporalio/temporal:latest
+    container_name: hotel-comparator-temporal
+    command:
+      - server
+      - start-dev
+      - --ip
+      - 0.0.0.0
+      - --port
+      - "7233"
+      - --ui-port
+      - "8233"
+      - --namespace
+      - default
+    ports:
+      - "7233:7233"
+      - "8233:8233"
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "localhost:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: hotel-comparator-backend
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      LOG_LEVEL: info
+      CORS_ORIGIN: http://localhost:5173
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TASK_QUEUE: hotel-rate-comparator
+      SUPPLIER_A_URL: http://localhost:3001/supplierA/hotels
+      SUPPLIER_B_URL: http://localhost:3001/supplierB/hotels
+      SUPPLIER_RESPONSE_DEADLINE_MS: 5000
+      ACTIVITY_START_TO_CLOSE_TIMEOUT: 15s
+      ACTIVITY_SCHEDULE_TO_CLOSE_TIMEOUT: 25s
+      ACTIVITY_HEARTBEAT_TIMEOUT: 1500ms
+      ACTIVITY_MAX_ATTEMPTS: 3
+    ports:
+      - "3001:3001"
+    depends_on:
+      temporal:
+        condition: service_healthy
+    command: ["node", "backend/dist/server.js"]
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: hotel-comparator-worker
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: info
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_NAMESPACE: default
+      TEMPORAL_TASK_QUEUE: hotel-rate-comparator
+      SUPPLIER_A_URL: http://backend:3001/supplierA/hotels
+      SUPPLIER_B_URL: http://backend:3001/supplierB/hotels
+      SUPPLIER_RESPONSE_DEADLINE_MS: 5000
+      ACTIVITY_START_TO_CLOSE_TIMEOUT: 15s
+      ACTIVITY_SCHEDULE_TO_CLOSE_TIMEOUT: 25s
+      ACTIVITY_HEARTBEAT_TIMEOUT: 1500ms
+      ACTIVITY_MAX_ATTEMPTS: 3
+    depends_on:
+      temporal:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    command: ["node", "backend/dist/temporal/worker.js"]
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: hotel-comparator-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
